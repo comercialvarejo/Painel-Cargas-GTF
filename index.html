@@ -501,9 +501,35 @@
   .btn-sair{background:none; border:1px solid var(--border); color:var(--muted); border-radius:8px;
     padding:4px 10px; font-size:12px; cursor:pointer; margin-left:8px;}
   .btn-sair:hover{border-color:var(--muted);}
+  /* ---- documentos dos faturados (espelho, DANFE/NF, boletos) ---- */
+  .docs-btn{display:inline-flex; align-items:center; gap:6px; align-self:center;
+    border:1px solid var(--s4); background:rgba(34,197,94,0.10); color:#86efac;
+    font-size:12px; font-weight:600; padding:7px 12px; border-radius:6px; cursor:pointer;
+    min-height:34px; white-space:nowrap;}
+  .docs-btn:hover{background:rgba(34,197,94,0.20);}
+  @media (max-width:640px){ .docs-btn{width:100%; justify-content:flex-start;} }
+  #docsFundo{position:fixed; inset:0; background:rgba(0,0,0,.62); display:none;
+    align-items:center; justify-content:center; padding:16px; z-index:60;}
+  #docsFundo.on{display:flex;}
+  .docs-caixa{width:100%; max-width:540px; max-height:86vh; overflow:auto; background:var(--panel);
+    border:1px solid var(--border); border-radius:14px; padding:18px 18px 12px;}
+  .docs-caixa h2{font-size:16px; margin:0 0 2px;}
+  .docs-sub{color:var(--muted); font-size:12px; margin-bottom:6px;}
+  .docs-grupo{margin-top:14px;}
+  .docs-grupo .t{font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin-bottom:6px;}
+  .docs-item{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px;
+    border:1px solid var(--border); border-radius:8px; background:var(--panel2); margin-bottom:6px;
+    color:var(--text); text-decoration:none; font-size:13px;}
+  .docs-item span{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0;}
+  .docs-item b{color:var(--s3); font-size:12px; flex:0 0 auto;}
+  .docs-item:hover{border-color:var(--s3);}
+  .docs-fechar{float:right; background:none; border:1px solid var(--border); color:var(--muted);
+    border-radius:8px; padding:5px 12px; font-size:12px; cursor:pointer;}
 </style>
 </head>
 <body class="bloqueado">
+
+<div id="docsFundo" role="dialog" aria-modal="true" aria-label="Documentos da viagem"><div class="docs-caixa" id="docsCaixa"></div></div>
 
 <div id="loginTela">
   <form class="login-caixa" id="loginForm" autocomplete="on">
@@ -1093,6 +1119,9 @@ function render(){
       }
     }
 
+    // botão Documentos: só aparece quando já chegaram PDFs desta viagem
+    { const db = docsBotao(v); if(db) head.querySelector('.head-right').insertBefore(db, head.querySelector('.pend-btn')); }
+
     const track = head.querySelector('.status-track');
     STAGE_LABELS.forEach((label, idx)=>{
       const n = idx+1;
@@ -1347,6 +1376,7 @@ function renderApucarana(){
         <div class="totals"><b>${fmt(v.totalCx)}</b> cx / <b>${fmt(v.totalKg)}</b> kg</div>
         ${cv && cv.corte ? `<div class="card-corte">Corte <b>${fmt(cv.corte)} kg</b> &middot; peso real <span class="real">${fmt(cv.real)} kg</span></div>` : ''}
       </div>`;
+    { const db = docsBotao(v); if(db) head.querySelector('.head-right').appendChild(db); }
     const body = document.createElement('div'); body.className = 'card-body';
     v.pedidos.forEach(p=>{
       const tot = pedidoTotais(p);
@@ -1550,7 +1580,8 @@ const USUARIO_KEY = "cargas_gtf_usuario_v1";
 function getToken(){ try{ return localStorage.getItem(TOKEN_KEY) || ""; }catch(e){ return ""; } }
 function getUsuario(){ try{ return localStorage.getItem(USUARIO_KEY) || ""; }catch(e){ return ""; } }
 function limparSessao(){
-  try{ localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USUARIO_KEY); localStorage.removeItem(FONTE_GUARDADA); }catch(e){}
+  try{ localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USUARIO_KEY); localStorage.removeItem(FONTE_GUARDADA); localStorage.removeItem(DOCS_GUARDADO); }catch(e){}
+  docsMap = {};
 }
 function mostrarLogin(msg){
   document.body.classList.add("bloqueado");
@@ -1650,6 +1681,91 @@ function usarGuardado(){
   }catch(e){ return false; }
 }
 
+/* ---------- documentos dos faturados ----------
+   Os PDFs (espelho, DANFE/NF e boletos) chegam por e-mail. Um fluxo do Power Automate
+   salva cada arquivo no OneDrive, cria o link e anota (viagem, arquivo, link) na planilha
+   "Documentos Faturados". O Apps Script devolve, só para quem está logado, os documentos
+   das viagens que estão na tela. O botão "Documentos" só aparece quando já há arquivo.
+   O número da viagem é comparado sem zeros à esquerda (Apucarana: 036175 = 36175).   */
+const DOCS_GUARDADO = "cargas_gtf_docs_v1";
+const DOCS_INTERVALO = 5 * 60 * 1000;      // procura documentos novos a cada 5 minutos
+const DOCS_ORDEM = ["Nota fiscal", "Espelho", "Boleto", "Outros"];
+const DOCS_TITULO = {"Nota fiscal":"Nota fiscal (DANFE)", "Espelho":"Espelho da carga", "Boleto":"Boletos", "Outros":"Outros arquivos"};
+var docsMap = {};   // "var": pode ser lido por um render() que rode antes deste bloco
+try{ docsMap = JSON.parse(localStorage.getItem(DOCS_GUARDADO) || "{}") || {}; }catch(e){ docsMap = {}; }
+function chaveViagem(n){ return String(n == null ? "" : n).replace(/\D/g, "").replace(/^0+/, ""); }
+function docsDe(numero){ const l = (docsMap || {})[chaveViagem(numero)]; return Array.isArray(l) ? l : []; }
+function escHtml(s){
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function docsBotao(v){
+  const ds = docsDe(v.numero).filter(d => /^https:\/\//i.test(d.link || ""));
+  if(!ds.length) return null;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "docs-btn";
+  b.innerHTML = "&#128196; Documentos (" + ds.length + ")";
+  b.title = "Espelho, nota fiscal e boletos desta viagem";
+  b.onclick = (ev)=>{ ev.stopPropagation(); abrirDocs(v); };
+  return b;
+}
+function abrirDocs(v){
+  const ds = docsDe(v.numero).filter(d => /^https:\/\//i.test(d.link || ""));
+  const grupos = {};
+  ds.forEach(d => { const t = DOCS_ORDEM.indexOf(d.tipo) >= 0 ? d.tipo : "Outros"; (grupos[t] = grupos[t] || []).push(d); });
+  let h = '<button type="button" class="docs-fechar" id="docsFechar">Fechar</button>' +
+          '<h2>Documentos da viagem ' + escHtml(v.numero) + '</h2>' +
+          '<div class="docs-sub">' + ds.length + (ds.length === 1 ? ' arquivo' : ' arquivos') +
+          ' &middot; cada arquivo abre numa nova aba, onde dá para baixar</div>';
+  DOCS_ORDEM.forEach(t => {
+    const g = grupos[t];
+    if(!g) return;
+    g.sort((a,b) => String(a.nome).localeCompare(String(b.nome)));
+    h += '<div class="docs-grupo"><div class="t">' + DOCS_TITULO[t] + (g.length > 1 ? ' (' + g.length + ')' : '') + '</div>' +
+         g.map(d => '<a class="docs-item" href="' + escHtml(d.link) + '" target="_blank" rel="noopener noreferrer">' +
+                    '<span>' + escHtml(d.nome) + '</span><b>Abrir &#8599;</b></a>').join('') + '</div>';
+  });
+  document.getElementById("docsCaixa").innerHTML = h;
+  document.getElementById("docsFundo").classList.add("on");
+  document.getElementById("docsFechar").onclick = fecharDocs;
+}
+function fecharDocs(){ const f = document.getElementById("docsFundo"); if(f) f.classList.remove("on"); }
+(function(){
+  const f = document.getElementById("docsFundo");
+  if(f) f.addEventListener("click", ev => { if(ev.target === f) fecharDocs(); });
+  document.addEventListener("keydown", ev => { if(ev.key === "Escape") fecharDocs(); });
+})();
+
+let docsCarregando = false;
+async function carregarDocs(){
+  if(!FONTE_DADOS || !getToken() || docsCarregando) return;
+  const nums = (viagens || []).concat(apucarana.viagens || []).map(v => v.numero).filter(Boolean);
+  if(!nums.length) return;
+  docsCarregando = true;
+  try{
+    const sep = FONTE_DADOS.indexOf("?") === -1 ? "?" : "&";
+    const resp = await fetch(FONTE_DADOS + sep + "_fonte=1&t=" + Date.now(),
+      {method:"POST", body: JSON.stringify({acao:"documentos", token:getToken(), viagens:nums}), cache:"no-store"});
+    if(!resp.ok) return;
+    const r = await resp.json();
+    // servidor antigo (sem documentos) responde sem "ok": o painel segue normal, sem botão
+    if(r && r.ok && r.docs && typeof r.docs === "object"){
+      const novo = JSON.stringify(r.docs);
+      if(novo !== JSON.stringify(docsMap)){
+        docsMap = r.docs;
+        try{ localStorage.setItem(DOCS_GUARDADO, novo); }catch(e){}
+        render();
+      }
+    }
+  }catch(e){
+    console.warn("[cargas] não consegui buscar os documentos:", e.message);
+  }finally{
+    docsCarregando = false;
+  }
+}
+setInterval(()=>{ if(!document.hidden) carregarDocs(); }, DOCS_INTERVALO);
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) carregarDocs(); });
+
 let carregando = false;
 async function carregarDados(manual){
   if(!FONTE_DADOS){ return; }
@@ -1678,6 +1794,7 @@ async function carregarDados(manual){
     setFonteInfo(manual ? txt + " (atualizado agora)" : txt, manual ? "fonte-ok" : "");
     if(manual) setTimeout(()=>setFonteInfo(txt), 4000);
     try{ localStorage.setItem(FONTE_GUARDADA, JSON.stringify(d)); }catch(e){}
+    carregarDocs();
   }catch(e){
     clearTimeout(relogio);
     console.warn("[cargas] não consegui buscar as cargas:", e.message);
