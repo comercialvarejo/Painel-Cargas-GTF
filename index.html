@@ -508,6 +508,11 @@
     min-height:34px; white-space:nowrap;}
   .docs-btn:hover{background:rgba(34,197,94,0.20);}
   @media (max-width:640px){ .docs-btn{width:100%; justify-content:flex-start;} }
+  .ped-docs{display:flex; flex-wrap:wrap; gap:6px; padding:6px 14px 8px;}
+  .ped-doc{display:inline-flex; align-items:center; gap:5px; font-size:12px; padding:4px 10px; border-radius:999px;
+    border:1px solid var(--border); background:rgba(34,197,94,0.10); color:inherit; text-decoration:none;}
+  .ped-doc:hover{border-color:var(--s3);}
+  .ped-doc small{color:var(--muted); font-size:11px;}
   #docsFundo{position:fixed; inset:0; background:rgba(0,0,0,.62); display:none;
     align-items:center; justify-content:center; padding:16px; z-index:60;}
   #docsFundo.on{display:flex;}
@@ -1170,6 +1175,7 @@ function render(){
           <div class="pedido-dir">${cortePedHtml}<div class="pedido-tot">${fmt(tot.cx)} cx / ${fmt(tot.kg)} kg</div></div>
         </div>
         ${p.obs ? `<div class="pedido-obs">&#9888; ${p.obs}</div>` : ''}
+        ${docsPedidoHtml(v, p)}
         <div class="itens">
           <table>
             <thead><tr><th>Código</th><th>Produto</th><th>CX</th><th>KG</th></tr></thead>
@@ -1387,6 +1393,7 @@ function renderApucarana(){
           <div class="pedido-dir"><div class="pedido-tot">${fmt(tot.cx)} cx / ${fmt(tot.kg)} kg</div></div>
         </div>
         ${p.obs ? `<div class="pedido-obs">&#9888; ${p.obs}</div>` : ''}
+        ${docsPedidoHtml(v, p)}
         <div class="itens"><table>
           <thead><tr><th>Código</th><th>Produto</th><th>CX</th><th>KG</th></tr></thead>
           <tbody>${p.itens.map(it=>`<tr><td class="codigo">${it[0]}</td><td>${it[1]}</td><td>${fmt(it[2])}</td><td>${fmt(it[3])}</td></tr>`).join('')}</tbody>
@@ -1698,8 +1705,35 @@ function docsDe(numero){ const l = (docsMap || {})[chaveViagem(numero)]; return 
 function escHtml(s){
   return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
+/* Notas e boletos dentro de cada cliente: o pedido traz "nf":["205226",...] (do espelho) e o
+   arquivo traz os números das NFs que contém (campo "nfs" ou "NF 1, 2" no nome). A lista de
+   arquivos já vem filtrada pelo servidor: vendedor só recebe os arquivos com o código dele,
+   então aqui nunca aparece nota de outro vendedor.                                    */
+function nfsDoDoc(d){
+  if(Array.isArray(d.nfs)) return d.nfs.map(x => String(x).replace(/^0+/, ""));
+  const m = String(d.nome || "").match(/NF\s+([\d,\s]+)/);
+  return m ? m[1].split(/[,\s]+/).filter(Boolean).map(x => x.replace(/^0+/, "")) : [];
+}
+function docsDoPedido(v, p){
+  const meus = (Array.isArray(p.nf) ? p.nf : []).map(x => String(x).replace(/^0+/, ""));
+  if(!meus.length) return [];
+  return docsDe(v.numero).filter(d => /^https:\/\//i.test(d.link || "") && (d.tipo === "Nota fiscal" || d.tipo === "Boleto") &&
+    nfsDoDoc(d).some(n => meus.indexOf(n) >= 0));
+}
+function docsPedidoHtml(v, p){
+  const ds = docsDoPedido(v, p);
+  if(!ds.length) return "";
+  const meus = (p.nf || []).map(x => String(x).replace(/^0+/, ""));
+  ds.sort((a, b) => (a.tipo === b.tipo ? 0 : a.tipo === "Nota fiscal" ? -1 : 1));
+  return '<div class="ped-docs">' + ds.map(d => {
+    const todas = nfsDoDoc(d), minhas = todas.filter(n => meus.indexOf(n) >= 0);
+    const extra = todas.length > minhas.length ? ' <small>(arquivo com ' + todas.length + ' NFs)</small>' : '';
+    const rot = (d.tipo === "Boleto" ? "&#128179; Boleto" : "&#128196; Nota fiscal") + " " + escHtml(minhas.join(", "));
+    return '<a class="ped-doc" href="' + escHtml(d.link) + '" target="_blank" rel="noopener noreferrer">' + rot + extra + '</a>';
+  }).join("") + '</div>';
+}
 function docsBotao(v){
-  const ds = docsDe(v.numero).filter(d => /^https:\/\//i.test(d.link || ""));
+  const ds = docsDe(v.numero).filter(d => !d.pc && /^https:\/\//i.test(d.link || ""));
   if(!ds.length) return null;
   const b = document.createElement("button");
   b.type = "button";
@@ -1710,7 +1744,7 @@ function docsBotao(v){
   return b;
 }
 function abrirDocs(v){
-  const ds = docsDe(v.numero).filter(d => /^https:\/\//i.test(d.link || ""));
+  const ds = docsDe(v.numero).filter(d => !d.pc && /^https:\/\//i.test(d.link || ""));
   const grupos = {};
   ds.forEach(d => { const t = DOCS_ORDEM.indexOf(d.tipo) >= 0 ? d.tipo : "Outros"; (grupos[t] = grupos[t] || []).push(d); });
   let h = '<button type="button" class="docs-fechar" id="docsFechar">Fechar</button>' +
