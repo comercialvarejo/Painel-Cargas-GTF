@@ -1714,11 +1714,14 @@ function nfsDoDoc(d){
   const m = String(d.nome || "").match(/NF\s+([\d,\s]+)/);
   return m ? m[1].split(/[,\s]+/).filter(Boolean).map(x => x.replace(/^0+/, "")) : [];
 }
+function docUnico(d){ return (d.tipo === "Nota fiscal" || d.tipo === "Boleto") && nfsDoDoc(d).length === 1; }   // arquivo de uma só NF
 function docsDoPedido(v, p){
   const meus = (Array.isArray(p.nf) ? p.nf : []).map(x => String(x).replace(/^0+/, ""));
   if(!meus.length) return [];
-  return docsDe(v.numero).filter(d => /^https:\/\//i.test(d.link || "") && (d.tipo === "Nota fiscal" || d.tipo === "Boleto") &&
+  const ach = docsDe(v.numero).filter(d => /^https:\/\//i.test(d.link || "") && (d.tipo === "Nota fiscal" || d.tipo === "Boleto") &&
     nfsDoDoc(d).some(n => meus.indexOf(n) >= 0));
+  // se existe o arquivo só desta NF, não mostra o arquivo agrupado do mesmo tipo
+  return ach.filter(d => docUnico(d) || !ach.some(o => o.tipo === d.tipo && docUnico(o)));
 }
 function docsPedidoHtml(v, p){
   const ds = docsDoPedido(v, p);
@@ -1733,7 +1736,7 @@ function docsPedidoHtml(v, p){
   }).join("") + '</div>';
 }
 function docsBotao(v){
-  const ds = docsDe(v.numero).filter(d => !d.pc && /^https:\/\//i.test(d.link || ""));
+  const ds = docsDe(v.numero).filter(d => !d.pc && !docUnico(d) && /^https:\/\//i.test(d.link || ""));
   if(!ds.length) return null;
   const b = document.createElement("button");
   b.type = "button";
@@ -1744,7 +1747,7 @@ function docsBotao(v){
   return b;
 }
 function abrirDocs(v){
-  const ds = docsDe(v.numero).filter(d => !d.pc && /^https:\/\//i.test(d.link || ""));
+  const ds = docsDe(v.numero).filter(d => !d.pc && !docUnico(d) && /^https:\/\//i.test(d.link || ""));
   const grupos = {};
   ds.forEach(d => { const t = DOCS_ORDEM.indexOf(d.tipo) >= 0 ? d.tipo : "Outros"; (grupos[t] = grupos[t] || []).push(d); });
   let h = '<button type="button" class="docs-fechar" id="docsFechar">Fechar</button>' +
