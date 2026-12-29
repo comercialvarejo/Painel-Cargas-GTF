@@ -1384,6 +1384,7 @@ function renderApucarana(){
       </div>`;
     { const db = docsBotao(v); if(db) head.querySelector('.head-right').appendChild(db); }
     const body = document.createElement('div'); body.className = 'card-body';
+    body.insertAdjacentHTML('beforeend', cortesViagemHtml(v.numero, c ? c.linhas : []));
     v.pedidos.forEach(p=>{
       const tot = pedidoTotais(p);
       const el = document.createElement('div'); el.className = 'pedido';
@@ -1734,6 +1735,16 @@ function docsPedidoHtml(v, p){
     const rot = (d.tipo === "Boleto" ? "&#128179; Boleto" : "&#128196; Nota fiscal") + " " + escHtml(minhas.join(", "));
     return '<a class="ped-doc" href="' + escHtml(d.link) + '" target="_blank" rel="noopener noreferrer">' + rot + extra + '</a>';
   }).join("") + '</div>';
+}
+
+/* lista, dentro do cartão da viagem, os itens cortados dessa carga */
+function cortesViagemHtml(numero, linhas){
+  const ls = (linhas||[]).filter(l=>l.viagem===numero);
+  if(!ls.length) return '';
+  const tot = ls.reduce((s,l)=>s+Number(l.kgCorte||0),0);
+  return `<div class="pedido-cortes"><div class="t">Cortes desta carga &middot; ${fmt(tot)} kg</div>` +
+    ls.map(l=>`<div>${l.produto||l.sku} <span class="ja">(${l.sku})</span> &mdash; <b>${fmt(l.kgCorte)} kg</b>` +
+      `${l.cliente && l.cliente.indexOf('(')!==0 ? ' &middot; '+l.cliente : ''}</div>`).join('') + `</div>`;
 }
 function docsBotao(v){
   const ds = docsDe(v.numero).filter(d => !d.pc && !docUnico(d) && /^https:\/\//i.test(d.link || ""));
